@@ -6,12 +6,13 @@ import { twMerge } from "tailwind-merge";
 import {
   Play, Pause, RotateCcw, Square, RefreshCw, Clock, History,
   CheckCircle, XCircle, Eye, LogOut, Settings, Palette, Layout, Type, X,
+  ListOrdered, ArrowUp, ArrowDown, Trash2, Plus,
 } from "lucide-react";
-import { useCountdownAdmin } from "@/hooks/useCountdown";
+import { useCountdownAdmin, adminHeaders } from "@/hooks/useCountdown";
 import { 
   CountdownLog, parseDuration, formatDuration,
   DEFAULT_STATUS_STYLES, DEFAULT_DISPLAY_CONFIG, DEFAULT_FONT_CONFIG,
-  StatusStyle, DisplayConfig, FontConfig,
+  StatusStyle, DisplayConfig, FontConfig, Phase,
 } from "@/types/countdown";
 
 function Dialog({ open, onClose, title, children }: { 
@@ -189,7 +190,7 @@ export default function AdminControls({ onLogout }: AdminControlsProps) {
     countdown, loading, saving, error, refetch, start, pause, resume, reset, end, updateSettings, performAction,
   } = useCountdownAdmin();
 
-  const [activeTab, setActiveTab] = useState<"controls" | "display" | "theme" | "fonts" | "logs">("controls");
+  const [activeTab, setActiveTab] = useState<"controls" | "timeline" | "display" | "theme" | "fonts" | "logs">("controls");
   const [notification, setNotification] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [showPauseNowDialog, setShowPauseNowDialog] = useState(false);
   const [showPauseAtDialog, setShowPauseAtDialog] = useState(false);
@@ -204,7 +205,8 @@ export default function AdminControls({ onLogout }: AdminControlsProps) {
   const [pausePrefix, setPausePrefix] = useState("Paused for");
   const [theme, setTheme] = useState(countdown.theme);
   const [statusStyles, setStatusStyles] = useState(countdown.statusStyles || DEFAULT_STATUS_STYLES);
-  const [display, setDisplay] = useState<DisplayConfig>(countdown.display || DEFAULT_DISPLAY_CONFIG);
+  const [display, setDisplay] = useState<DisplayConfig>({ ...DEFAULT_DISPLAY_CONFIG, ...countdown.display });
+  const [phases, setPhases] = useState<Phase[]>([]);
   const [fonts, setFonts] = useState<FontConfig>(countdown.fonts || DEFAULT_FONT_CONFIG);
   const [progressBar, setProgressBar] = useState(countdown.progressBar || {
     height: 6, borderRadius: 3, showLabels: true, backgroundColor: "rgba(255,255,255,0.1)", fillColor: "#EF4444"
@@ -219,20 +221,22 @@ export default function AdminControls({ onLogout }: AdminControlsProps) {
   useEffect(() => {
     // Only initialize form when we have real data from DB (has _id) and not loading
     if (!loading && countdown._id) {
-      setEventName(countdown.eventName || "Bashaway 2025");
+      setEventName(countdown.eventName || "Bashaway 2026");
       setMessage(countdown.message || "");
       setPausePrefix(countdown.pausePrefix || "Paused for");
       setTheme(countdown.theme || { primaryColor: "#EF4444", backgroundColor: "#0a0a0a", textColor: "#FFFFFF", accentColor: "#F59E0B" });
       setStatusStyles(countdown.statusStyles || DEFAULT_STATUS_STYLES);
-      setDisplay(countdown.display || DEFAULT_DISPLAY_CONFIG);
+      setDisplay({ ...DEFAULT_DISPLAY_CONFIG, ...countdown.display });
+      setPhases(countdown.phases || []);
       setFonts(countdown.fonts || DEFAULT_FONT_CONFIG);
       setProgressBar(countdown.progressBar || { height: 6, borderRadius: 3, showLabels: true, backgroundColor: "rgba(255,255,255,0.1)", fillColor: "#EF4444" });
       setDurationInput(formatDuration(countdown.duration || 6 * 60 * 60 * 1000));
       
       if (countdown.startTime) {
         const date = new Date(countdown.startTime);
-        setStartDate(date.toISOString().split("T")[0]);
-        setStartTimeInput(date.toTimeString().slice(0, 5));
+        const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString();
+        setStartDate(local.slice(0, 10));
+        setStartTimeInput(local.slice(11, 16));
       }
       
       // Mark form as ready only after initial data load
@@ -244,12 +248,15 @@ export default function AdminControls({ onLogout }: AdminControlsProps) {
 
   // Auto-save with refs to avoid stale closures
   const doAutoSave = useCallback(async () => {
-    if (Object.keys(pendingChangesRef.current).length === 0) return;
+    const changes = pendingChangesRef.current;
+    if (Object.keys(changes).length === 0) return;
+    pendingChangesRef.current = {};
     
     try {
-      await updateSettings(pendingChangesRef.current);
-      pendingChangesRef.current = {};
-    } catch {}
+      await updateSettings(changes);
+    } catch {
+      pendingChangesRef.current = { ...changes, ...pendingChangesRef.current };
+    }
   }, [updateSettings]);
 
   const scheduleAutoSave = useCallback(() => {
@@ -320,7 +327,7 @@ export default function AdminControls({ onLogout }: AdminControlsProps) {
 
   const fetchLogs = useCallback(async () => {
     try {
-      const response = await fetch("/api/countdown/logs");
+      const response = await fetch("/api/countdown/logs", { headers: adminHeaders(), cache: "no-store" });
       if (response.ok) setLogs(await response.json());
     } catch {}
   }, []);
@@ -386,6 +393,26 @@ export default function AdminControls({ onLogout }: AdminControlsProps) {
     );
   };
 
+  const changePhases = (next: Phase[]) => handleFieldChange(setPhases, next, "phases");
+
+  const setCurrentPhase = (id: string) => {
+    pendingChangesRef.current.currentPhaseId = id;
+    doAutoSave();
+  };
+
+  const movePhase = (index: number, step: number) => {
+    const next = [...phases];
+    [next[index], next[index + step]] = [next[index + step], next[index]];
+    changePhases(next);
+  };
+
+  const removePhase = (id: string) => {
+    if (id === countdown.currentPhaseId) pendingChangesRef.current.currentPhaseId = "";
+    changePhases(phases.filter((phase) => phase.id !== id));
+  };
+
+  const upcomingPhase = phases[phases.findIndex((phase) => phase.id === countdown.currentPhaseId) + 1];
+
   const updateStatusStyle = (status: keyof typeof statusStyles, field: keyof StatusStyle, value: string) => {
     const newStyles = {
       ...statusStyles,
@@ -408,6 +435,7 @@ export default function AdminControls({ onLogout }: AdminControlsProps) {
 
   const tabs = [
     { id: "controls", label: "Controls", icon: <Play className="w-4 h-4" /> },
+    { id: "timeline", label: "Timeline", icon: <ListOrdered className="w-4 h-4" /> },
     { id: "display", label: "Display", icon: <Layout className="w-4 h-4" /> },
     { id: "theme", label: "Theme", icon: <Palette className="w-4 h-4" /> },
     { id: "fonts", label: "Fonts", icon: <Type className="w-4 h-4" /> },
@@ -646,6 +674,73 @@ export default function AdminControls({ onLogout }: AdminControlsProps) {
             </motion.div>
           )}
 
+          {activeTab === "timeline" && (
+            <motion.div
+              key="timeline"
+              initial={{ opacity: 0, x: -20 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: 20 }}
+            >
+              <Card title="Timeline" icon={<ListOrdered className="w-4 h-4" />}>
+                <div className="space-y-3">
+                  {phases.length === 0 && (
+                    <p className="text-black/50 text-sm py-4">No phases yet. Add the phases of the day in order, then mark the current one.</p>
+                  )}
+                  {phases.map((phase, index) => {
+                    const isCurrent = phase.id === countdown.currentPhaseId;
+                    return (
+                      <div
+                        key={phase.id}
+                        className={twMerge("flex flex-wrap items-center gap-2 p-3 rounded-xl border", isCurrent ? "border-black bg-black/5" : "border-black/10")}
+                      >
+                        <BashawayButton
+                          variant={isCurrent ? "primary" : "secondary"}
+                          onClick={() => setCurrentPhase(isCurrent ? "" : phase.id)}
+                          className="px-4 py-2 text-xs w-28"
+                        >
+                          {isCurrent ? "Current" : "Set current"}
+                        </BashawayButton>
+                        <BashawayInput
+                          value={phase.label}
+                          onChange={(v) => changePhases(phases.map((p) => (p.id === phase.id ? { ...p, label: v } : p)))}
+                          placeholder="Phase name, e.g. Lunch"
+                          className="flex-1 min-w-40"
+                        />
+                        <BashawayInput
+                          type="time"
+                          value={phase.time}
+                          onChange={(v) => changePhases(phases.map((p) => (p.id === phase.id ? { ...p, time: v } : p)))}
+                          className="w-36"
+                        />
+                        <button onClick={() => movePhase(index, -1)} disabled={index === 0} className="p-2 hover:bg-black/5 rounded-full transition-colors disabled:opacity-30" title="Move up" aria-label="Move up">
+                          <ArrowUp className="w-4 h-4" />
+                        </button>
+                        <button onClick={() => movePhase(index, 1)} disabled={index === phases.length - 1} className="p-2 hover:bg-black/5 rounded-full transition-colors disabled:opacity-30" title="Move down" aria-label="Move down">
+                          <ArrowDown className="w-4 h-4" />
+                        </button>
+                        <button onClick={() => removePhase(phase.id)} className="p-2 hover:bg-red-100 rounded-full transition-colors text-red-500" title="Delete phase" aria-label="Delete phase">
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <div className="flex flex-wrap gap-3 pt-2">
+                    <BashawayButton
+                      variant="secondary"
+                      onClick={() => changePhases([...phases, { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, label: "", time: "" }])}
+                    >
+                      <Plus className="w-4 h-4" /> Add phase
+                    </BashawayButton>
+                    <BashawayButton onClick={() => upcomingPhase && setCurrentPhase(upcomingPhase.id)} disabled={!upcomingPhase}>
+                      <Play className="w-4 h-4" /> {upcomingPhase ? `Go to next: ${upcomingPhase.label || "unnamed"}` : "No next phase"}
+                    </BashawayButton>
+                  </div>
+                  <p className="text-xs text-black/50">The display shows the current phase and the one after it. The time is optional and shown as typed. Changing phases does not touch the timer.</p>
+                </div>
+              </Card>
+            </motion.div>
+          )}
+
           {activeTab === "display" && (
             <motion.div
               key="display"
@@ -667,6 +762,7 @@ export default function AdminControls({ onLogout }: AdminControlsProps) {
                     <Toggle label="Show End Time" checked={display.showEndTime} onChange={(v) => handleFieldChange(setDisplay, { ...display, showEndTime: v }, "display")} />
                     <Toggle label="Show Elapsed Time" checked={display.showElapsed} onChange={(v) => handleFieldChange(setDisplay, { ...display, showElapsed: v }, "display")} />
                     <Toggle label="Show Footer" checked={display.showFooter} onChange={(v) => handleFieldChange(setDisplay, { ...display, showFooter: v }, "display")} />
+                    <Toggle label="Show Timeline" checked={display.showTimeline} onChange={(v) => handleFieldChange(setDisplay, { ...display, showTimeline: v }, "display")} />
                   </div>
                 </Card>
 
@@ -684,6 +780,17 @@ export default function AdminControls({ onLogout }: AdminControlsProps) {
                       onChange={(v) => handleFieldChange(setDisplay, { ...display, completedSubtitle: v }, "display")}
                       placeholder="Thank you for participating"
                     />
+                  </div>
+                </Card>
+
+                <Card title="Texts" icon={<Type className="w-4 h-4" />} className="lg:col-span-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <BashawayInput label="Subtitle (under event name)" value={display.subtitle} onChange={(v) => handleFieldChange(setDisplay, { ...display, subtitle: v }, "display")} placeholder="Optional" />
+                    <BashawayInput label="Status: before start" value={display.notStartedText} onChange={(v) => handleFieldChange(setDisplay, { ...display, notStartedText: v }, "display")} placeholder={DEFAULT_DISPLAY_CONFIG.notStartedText} />
+                    <BashawayInput label="Status: running" value={display.runningText} onChange={(v) => handleFieldChange(setDisplay, { ...display, runningText: v }, "display")} placeholder={DEFAULT_DISPLAY_CONFIG.runningText} />
+                    <BashawayInput label="Status: paused without reason" value={display.pausedText} onChange={(v) => handleFieldChange(setDisplay, { ...display, pausedText: v }, "display")} placeholder={DEFAULT_DISPLAY_CONFIG.pausedText} />
+                    <BashawayInput label="Status: ended" value={display.endedText} onChange={(v) => handleFieldChange(setDisplay, { ...display, endedText: v }, "display")} placeholder={DEFAULT_DISPLAY_CONFIG.endedText} />
+                    <BashawayInput label="Footer" value={display.footerText} onChange={(v) => handleFieldChange(setDisplay, { ...display, footerText: v }, "display")} placeholder="Optional" />
                   </div>
                 </Card>
 

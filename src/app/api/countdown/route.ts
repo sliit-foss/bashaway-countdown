@@ -3,6 +3,19 @@ import dbConnect from "@/lib/mongodb";
 import CountdownModel, { CountdownDocument } from "@/lib/models/Countdown";
 import CountdownLogModel from "@/lib/models/CountdownLog";
 import { DEFAULT_COUNTDOWN_STATE } from "@/types/countdown";
+import { isAdminRequest } from "@/lib/adminAuth";
+
+function applyDuePause(countdown: CountdownDocument) {
+  if (countdown.status !== "running" || !countdown.scheduledPauseAt) return false;
+  const pauseAt = new Date(countdown.scheduledPauseAt);
+  if (pauseAt.getTime() > Date.now()) return false;
+  countdown.status = "paused";
+  countdown.isPaused = true;
+  countdown.pausedAt = pauseAt;
+  countdown.pauseReason = countdown.pauseReason || "Scheduled pause";
+  countdown.scheduledPauseAt = null;
+  return true;
+}
 
 async function ensureConnection() {
   try {
@@ -25,9 +38,11 @@ export async function GET() {
     if (!countdown) {
       countdown = new CountdownModel(DEFAULT_COUNTDOWN_STATE);
       await countdown.save();
+    } else if (applyDuePause(countdown)) {
+      await countdown.save();
     }
 
-    return NextResponse.json(countdown);
+    return NextResponse.json({ ...countdown.toJSON(), serverNow: Date.now() });
   } catch (error) {
     console.error("Error:", error);
     return NextResponse.json({ ...DEFAULT_COUNTDOWN_STATE, error: "Failed" }, { status: 500 });
@@ -35,6 +50,10 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isAdminRequest(request)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   try {
     const connected = await ensureConnection();
     if (!connected) {
@@ -51,6 +70,8 @@ export async function POST(request: NextRequest) {
       countdown = new CountdownModel(DEFAULT_COUNTDOWN_STATE);
     }
 
+    applyDuePause(countdown);
+
     switch (action) {
       case "start":
         countdown.status = "running";
@@ -58,6 +79,8 @@ export async function POST(request: NextRequest) {
         countdown.isPaused = false;
         countdown.pausedAt = null;
         countdown.pauseReason = "";
+        countdown.scheduledPauseAt = null;
+        countdown.totalPausedDuration = 0;
         break;
 
       case "pause":
@@ -70,19 +93,19 @@ export async function POST(request: NextRequest) {
         }
         break;
 
-      case "schedule_pause":
-        // Schedule a pause for a future time (don't pause now)
-        if (countdown.status === "running" && data.pauseAt) {
-          countdown.scheduledPauseAt = new Date(data.pauseAt);
-          // Store the reason for when it triggers
-          if (data.reason) {
-            countdown.message = `Scheduled: ${data.reason}`;
-          }
+      case "schedule_pause": {
+        const pauseAt = new Date(data.pauseAt);
+        if (countdown.status !== "running" || !(pauseAt.getTime() > Date.now())) {
+          return NextResponse.json({ error: "Pause time must be in the future while running" }, { status: 400 });
         }
+        countdown.scheduledPauseAt = pauseAt;
+        countdown.pauseReason = data.reason || "";
         break;
+      }
 
       case "cancel_scheduled_pause":
         countdown.scheduledPauseAt = null;
+        if (countdown.status === "running") countdown.pauseReason = "";
         break;
 
       case "resume":
@@ -102,6 +125,7 @@ export async function POST(request: NextRequest) {
         countdown.isPaused = false;
         countdown.pausedAt = null;
         countdown.pauseReason = "";
+        countdown.scheduledPauseAt = null;
         countdown.totalPausedDuration = 0;
         if (countdown.scheduledPauses) {
           countdown.scheduledPauses = countdown.scheduledPauses.map(p => ({ ...p, executed: false }));
@@ -110,6 +134,8 @@ export async function POST(request: NextRequest) {
 
       case "end":
         countdown.status = "ended";
+        countdown.isPaused = false;
+        countdown.scheduledPauseAt = null;
         break;
 
       case "update":
@@ -141,6 +167,10 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
+  if (!isAdminRequest(request)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   try {
     const connected = await ensureConnection();
     if (!connected) {
@@ -168,6 +198,8 @@ export async function PUT(request: NextRequest) {
       if (body.pausePrefix !== undefined) countdown.pausePrefix = body.pausePrefix;
       if (body.scheduledPauseAt !== undefined) countdown.scheduledPauseAt = body.scheduledPauseAt;
       if (body.scheduledPauses !== undefined) countdown.scheduledPauses = body.scheduledPauses;
+      if (Array.isArray(body.phases)) countdown.phases = body.phases;
+      if (typeof body.currentPhaseId === "string") countdown.currentPhaseId = body.currentPhaseId;
     }
 
     await countdown.save();

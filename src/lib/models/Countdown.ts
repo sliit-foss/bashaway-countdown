@@ -20,9 +20,15 @@ const ScheduledPauseSchema = new Schema({
   executed: { type: Boolean, default: false },
 }, { _id: false });
 
+const PhaseSchema = new Schema({
+  id: { type: String, required: true },
+  label: { type: String, default: "" },
+  time: { type: String, default: "" },
+}, { _id: false });
+
 const CountdownSchema = new Schema<CountdownDocument>(
   {
-    eventName: { type: String, required: true, default: "Bashaway 2025" },
+    eventName: { type: String, required: true, default: "Bashaway 2026" },
     startTime: { type: Date, required: true },
     duration: { type: Number, required: true, default: 6 * 60 * 60 * 1000 },
     startedAt: { type: Date, default: null },
@@ -39,6 +45,8 @@ const CountdownSchema = new Schema<CountdownDocument>(
       default: "not_started",
     },
     message: { type: String, default: "" },
+    phases: { type: [PhaseSchema], default: [] },
+    currentPhaseId: { type: String, default: "" },
     theme: {
       primaryColor: { type: String, default: "#EF4444" },
       backgroundColor: { type: String, default: "#0a0a0a" },
@@ -62,8 +70,15 @@ const CountdownSchema = new Schema<CountdownDocument>(
       showEndTime: { type: Boolean, default: true },
       showElapsed: { type: Boolean, default: true },
       showFooter: { type: Boolean, default: true },
+      showTimeline: { type: Boolean, default: true },
       completedTitle: { type: String, default: DEFAULT_DISPLAY_CONFIG.completedTitle },
       completedSubtitle: { type: String, default: DEFAULT_DISPLAY_CONFIG.completedSubtitle },
+      subtitle: { type: String, default: DEFAULT_DISPLAY_CONFIG.subtitle },
+      notStartedText: { type: String, default: DEFAULT_DISPLAY_CONFIG.notStartedText },
+      runningText: { type: String, default: DEFAULT_DISPLAY_CONFIG.runningText },
+      pausedText: { type: String, default: DEFAULT_DISPLAY_CONFIG.pausedText },
+      endedText: { type: String, default: DEFAULT_DISPLAY_CONFIG.endedText },
+      footerText: { type: String, default: DEFAULT_DISPLAY_CONFIG.footerText },
     },
     fonts: {
       eventName: { type: String, default: DEFAULT_FONT_CONFIG.eventName },
@@ -82,7 +97,8 @@ const CountdownSchema = new Schema<CountdownDocument>(
   { timestamps: true }
 );
 
-const CountdownModel: Model<CountdownDocument> =
-  mongoose.models.Countdown || mongoose.model<CountdownDocument>("Countdown", CountdownSchema);
+if (mongoose.models.Countdown) mongoose.deleteModel("Countdown");
+
+const CountdownModel: Model<CountdownDocument> = mongoose.model<CountdownDocument>("Countdown", CountdownSchema);
 
 export default CountdownModel;

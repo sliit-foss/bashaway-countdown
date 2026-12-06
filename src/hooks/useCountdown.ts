@@ -13,6 +13,13 @@ interface TimeRemaining {
   progress: number;
 }
 
+export function adminHeaders() {
+  return {
+    "Content-Type": "application/json",
+    "x-admin-key": localStorage.getItem("bashaway_admin_key") || "",
+  };
+}
+
 export function useCountdown(pollInterval = 5000) {
   const [countdown, setCountdown] = useState<CountdownState>(DEFAULT_COUNTDOWN_STATE);
   const [timeRemaining, setTimeRemaining] = useState<TimeRemaining>({
@@ -21,12 +28,17 @@ export function useCountdown(pollInterval = 5000) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
+  const clockOffsetRef = useRef(0);
 
   const fetchCountdown = useCallback(async () => {
     try {
-      const response = await fetch("/api/countdown");
+      const sentAt = Date.now();
+      const response = await fetch("/api/countdown", { cache: "no-store" });
       if (!response.ok) throw new Error("Failed to fetch");
       const data = await response.json();
+      if (typeof data.serverNow === "number") {
+        clockOffsetRef.current = data.serverNow - (sentAt + Date.now()) / 2;
+      }
       setCountdown(data);
       setError(null);
     } catch (err) {
@@ -37,7 +49,10 @@ export function useCountdown(pollInterval = 5000) {
   }, []);
 
   const calculateTimeRemaining = useCallback((): TimeRemaining => {
-    const now = Date.now();
+    let now = Date.now() + clockOffsetRef.current;
+    if (countdown.status === "running" && countdown.scheduledPauseAt) {
+      now = Math.min(now, new Date(countdown.scheduledPauseAt).getTime());
+    }
     
     if (countdown.status === "not_started") {
       const startMs = new Date(countdown.startTime).getTime();
@@ -79,40 +94,16 @@ export function useCountdown(pollInterval = 5000) {
     };
   }, [countdown]);
 
-  const checkScheduledPause = useCallback(async () => {
-    if (countdown.scheduledPauseAt && countdown.status === "running") {
-      const scheduledTime = new Date(countdown.scheduledPauseAt).getTime();
-      const now = Date.now();
-      
-      if (now >= scheduledTime) {
-        try {
-          await fetch("/api/countdown", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "pause", reason: countdown.message?.replace("Scheduled: ", "") || "Scheduled pause" }),
-          });
-          fetchCountdown();
-        } catch {}
-      }
-    }
-  }, [countdown.scheduledPauseAt, countdown.status, countdown.message, fetchCountdown]);
-
   useEffect(() => { fetchCountdown(); }, [fetchCountdown]);
   useEffect(() => {
     const pollId = setInterval(fetchCountdown, pollInterval);
     return () => clearInterval(pollId);
   }, [fetchCountdown, pollInterval]);
-  
-  // Check for scheduled pauses every second
-  useEffect(() => {
-    const checkId = setInterval(checkScheduledPause, 1000);
-    return () => clearInterval(checkId);
-  }, [checkScheduledPause]);
 
   useEffect(() => {
     const updateTime = () => setTimeRemaining(calculateTimeRemaining());
     updateTime();
-    intervalRef.current = setInterval(updateTime, 1000);
+    intervalRef.current = setInterval(updateTime, 250);
     return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
   }, [calculateTimeRemaining]);
 
@@ -125,10 +116,10 @@ export function useCountdownAdmin() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const fetchCountdown = useCallback(async () => {
+  const fetchCountdown = useCallback(async (silent = false) => {
     try {
-      setLoading(true);
-      const response = await fetch("/api/countdown");
+      if (!silent) setLoading(true);
+      const response = await fetch("/api/countdown", { cache: "no-store" });
       if (!response.ok) throw new Error("Failed to fetch");
       const data = await response.json();
       setCountdown(data);
@@ -145,10 +136,10 @@ export function useCountdownAdmin() {
       setSaving(true);
       const response = await fetch("/api/countdown", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: adminHeaders(),
         body: JSON.stringify({ action, ...data }),
       });
-      if (!response.ok) throw new Error("Failed");
+      if (!response.ok) throw new Error(response.status === 401 ? "Admin key rejected, log out and log in again" : "Failed");
       const result = await response.json();
       setCountdown(result);
       setError(null);
@@ -166,10 +157,10 @@ export function useCountdownAdmin() {
       setSaving(true);
       const response = await fetch("/api/countdown", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers: adminHeaders(),
         body: JSON.stringify(settings),
       });
-      if (!response.ok) throw new Error("Failed");
+      if (!response.ok) throw new Error(response.status === 401 ? "Admin key rejected, log out and log in again" : "Failed");
       const result = await response.json();
       setCountdown(result);
       setError(null);
@@ -183,13 +174,17 @@ export function useCountdownAdmin() {
   }, []);
 
   useEffect(() => { fetchCountdown(); }, [fetchCountdown]);
+  useEffect(() => {
+    const pollId = setInterval(() => fetchCountdown(true), 3000);
+    return () => clearInterval(pollId);
+  }, [fetchCountdown]);
 
   return {
     countdown,
     loading,
     saving,
     error,
-    refetch: fetchCountdown,
+    refetch: () => fetchCountdown(),
     start: () => performAction("start"),
     pause: (reason?: string) => performAction("pause", { reason }),
     resume: () => performAction("resume"),

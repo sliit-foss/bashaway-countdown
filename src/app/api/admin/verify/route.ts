@@ -1,13 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-
-const ADMIN_SECRET_KEY = process.env.ADMIN_SECRET_KEY || "bashaway-admin-default-key";
+import { isAdminKey } from "@/lib/adminAuth";
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { key } = body;
 
-    if (key === ADMIN_SECRET_KEY) {
+    if (isAdminKey(key)) {
       return NextResponse.json({ valid: true });
     }
 

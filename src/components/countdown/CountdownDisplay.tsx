@@ -44,16 +44,21 @@ function ColonSeparator({ color, font }: { color: string; font: string }) {
 }
 
 export default function CountdownDisplay() {
-  const { countdown, timeRemaining, loading } = useCountdown(3000);
+  const { countdown, timeRemaining, loading } = useCountdown(1000);
   
   const theme = countdown.theme || { primaryColor: "#EF4444", backgroundColor: "#0a0a0a", textColor: "#FFFFFF", accentColor: "#F59E0B" };
   const statusStyles = countdown.statusStyles || DEFAULT_STATUS_STYLES;
-  const display = countdown.display || DEFAULT_DISPLAY_CONFIG;
+  const display = { ...DEFAULT_DISPLAY_CONFIG, ...countdown.display };
+  const status = countdown.status === "running" && timeRemaining.progress >= 100 ? "ended" : countdown.status;
+  const phases = countdown.phases || [];
+  const currentIndex = phases.findIndex((phase) => phase.id === countdown.currentPhaseId);
+  const currentPhase = phases[currentIndex];
+  const nextPhase = phases[currentIndex + 1];
   const fonts = countdown.fonts || DEFAULT_FONT_CONFIG;
   const progressBar = countdown.progressBar || { height: 6, borderRadius: 3, showLabels: true, backgroundColor: "rgba(255,255,255,0.1)", fillColor: "#EF4444" };
   const pausePrefix = countdown.pausePrefix || "Paused for";
   
-  const currentStatusStyle = statusStyles[countdown.status] || DEFAULT_STATUS_STYLES[countdown.status];
+  const currentStatusStyle = statusStyles[status] || DEFAULT_STATUS_STYLES[status];
   const isDarkBg = theme.backgroundColor?.toLowerCase().includes("0a") || 
                    theme.backgroundColor?.toLowerCase().includes("00") ||
                    theme.backgroundColor === "#000000";
@@ -71,12 +76,12 @@ export default function CountdownDisplay() {
     );
   }
 
-  const isCountingToStart = countdown.status === "not_started";
-  const isEnded = countdown.status === "ended";
-  const isPaused = countdown.isPaused;
+  const isCountingToStart = status === "not_started";
+  const isEnded = status === "ended";
+  const isPaused = status === "paused";
 
   const getPauseStatusText = () => {
-    if (!isPaused || !countdown.pauseReason) return "Paused";
+    if (!isPaused || !countdown.pauseReason) return display.pausedText || DEFAULT_DISPLAY_CONFIG.pausedText;
     if (pausePrefix) return `${pausePrefix} ${countdown.pauseReason}`;
     return countdown.pauseReason;
   };
@@ -129,6 +134,20 @@ export default function CountdownDisplay() {
         </AnimatePresence>
 
         <AnimatePresence>
+          {display.showEventName && display.subtitle && (
+            <motion.p
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 0.6 }}
+              exit={{ opacity: 0 }}
+              className="-mt-2 sm:-mt-3 mb-4 sm:mb-6 text-base sm:text-lg md:text-2xl text-center"
+              style={{ fontFamily: fonts.eventName }}
+            >
+              {display.subtitle}
+            </motion.p>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
           {display.showStatus && (
             <motion.div
               initial={{ opacity: 0, scale: 0.9 }}
@@ -145,7 +164,13 @@ export default function CountdownDisplay() {
                 }}
               >
                 {isPaused && <Pause className="w-3 h-3 sm:w-3.5 sm:h-3.5" />}
-                {isCountingToStart ? "Starting Soon" : isPaused ? getPauseStatusText() : isEnded ? "Ended" : "Live"}
+                {isCountingToStart
+                  ? display.notStartedText || DEFAULT_DISPLAY_CONFIG.notStartedText
+                  : isPaused
+                    ? getPauseStatusText()
+                    : isEnded
+                      ? display.endedText || DEFAULT_DISPLAY_CONFIG.endedText
+                      : display.runningText || DEFAULT_DISPLAY_CONFIG.runningText}
               </div>
             </motion.div>
           )}
@@ -198,7 +223,33 @@ export default function CountdownDisplay() {
         </AnimatePresence>
 
         <AnimatePresence>
-          {display.showProgressBar && countdown.status === "running" && (
+          {display.showTimeline && (currentPhase || nextPhase) && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="mt-8 sm:mt-12 flex flex-wrap items-baseline justify-center gap-x-10 gap-y-2 text-xl sm:text-2xl md:text-3xl font-bold text-center"
+              style={{ fontFamily: fonts.labels }}
+            >
+              {currentPhase && (
+                <span>
+                  <span className="mr-3 text-xs sm:text-sm font-semibold uppercase tracking-[0.3em] opacity-40">Now</span>
+                  {currentPhase.label}
+                </span>
+              )}
+              {nextPhase && (
+                <span className="opacity-60">
+                  <span className="mr-3 text-xs sm:text-sm font-semibold uppercase tracking-[0.3em] opacity-70">Next</span>
+                  {nextPhase.label}
+                  {nextPhase.time && ` · ${nextPhase.time}`}
+                </span>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        <AnimatePresence>
+          {display.showProgressBar && status === "running" && (
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
@@ -260,14 +311,14 @@ export default function CountdownDisplay() {
         </motion.div>
 
         <AnimatePresence>
-          {display.showFooter && (
+          {display.showFooter && display.footerText && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 0.4 }}
               exit={{ opacity: 0 }}
               className="fixed bottom-4 sm:bottom-6 text-xs sm:text-sm font-semibold tracking-wider"
             >
-              SLIIT FOSS
+              {display.footerText}
             </motion.div>
           )}
         </AnimatePresence>

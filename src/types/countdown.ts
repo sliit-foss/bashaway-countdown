@@ -17,8 +17,21 @@ export interface DisplayConfig {
   showEndTime: boolean;
   showElapsed: boolean;
   showFooter: boolean;
+  showTimeline: boolean;
   completedTitle: string;
   completedSubtitle: string;
+  subtitle: string;
+  notStartedText: string;
+  runningText: string;
+  pausedText: string;
+  endedText: string;
+  footerText: string;
+}
+
+export interface Phase {
+  id: string;
+  label: string;
+  time: string;
 }
 
 export interface FontConfig {
@@ -52,6 +65,8 @@ export interface CountdownState {
   scheduledPauses: ScheduledPause[];
   status: "not_started" | "running" | "paused" | "ended";
   message: string;
+  phases: Phase[];
+  currentPhaseId: string;
   
   // Theme
   theme: {
@@ -139,8 +154,15 @@ export const DEFAULT_DISPLAY_CONFIG: DisplayConfig = {
   showEndTime: true,
   showElapsed: true,
   showFooter: true,
+  showTimeline: true,
   completedTitle: "Event Complete!",
   completedSubtitle: "Thank you for participating",
+  subtitle: "",
+  notStartedText: "Starting Soon",
+  runningText: "Live",
+  pausedText: "Paused",
+  endedText: "Ended",
+  footerText: "SLIIT FOSS",
 };
 
 export const DEFAULT_FONT_CONFIG: FontConfig = {
@@ -151,7 +173,7 @@ export const DEFAULT_FONT_CONFIG: FontConfig = {
 };
 
 export const DEFAULT_COUNTDOWN_STATE: CountdownState = {
-  eventName: "Bashaway 2025",
+  eventName: "Bashaway 2026",
   startTime: new Date(Date.now() + 24 * 60 * 60 * 1000),
   duration: 6 * 60 * 60 * 1000,
   startedAt: null,
@@ -164,6 +186,8 @@ export const DEFAULT_COUNTDOWN_STATE: CountdownState = {
   scheduledPauses: [],
   status: "not_started",
   message: "",
+  phases: [],
+  currentPhaseId: "",
   theme: {
     primaryColor: "#EF4444",
     backgroundColor: "#0a0a0a",
@@ -183,15 +207,14 @@ export const DEFAULT_COUNTDOWN_STATE: CountdownState = {
 };
 
 export function parseDuration(input: string): number | null {
-  if (!input) return null;
-  const match = input.match(/^(\d+(?:\.\d+)?)\s*(h|hr|hrs|hours?|m|min|mins|minutes?|s|sec|secs|seconds?)?$/i);
-  if (!match) return null;
-  const value = parseFloat(match[1]);
-  const unit = (match[2] || "h").toLowerCase();
-  if (unit.startsWith("h")) return value * 60 * 60 * 1000;
-  if (unit.startsWith("m")) return value * 60 * 1000;
-  if (unit.startsWith("s")) return value * 1000;
-  return value * 60 * 60 * 1000;
+  const text = input.trim().toLowerCase();
+  if (/^\d+(\.\d+)?$/.test(text)) return parseFloat(text) * 60 * 60 * 1000;
+  const part = /(\d+(?:\.\d+)?)\s*(hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\s*/g;
+  if (!text || text.replace(part, "") !== "") return null;
+  const unitMs: Record<string, number> = { h: 60 * 60 * 1000, m: 60 * 1000, s: 1000 };
+  let total = 0;
+  for (const [, value, unit] of text.matchAll(part)) total += parseFloat(value) * unitMs[unit[0]];
+  return total;
 }
 
 export function formatDuration(ms: number): string {
